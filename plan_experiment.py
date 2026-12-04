@@ -3,6 +3,7 @@ import json
 
 from srt import SRTParseError
 
+from src.evaluator import evaluate_srt_files
 from src.subtitle_io import load_srt
 
 
@@ -20,10 +21,19 @@ GROUPS = {
 def main() -> None:
     parser = argparse.ArgumentParser(description="预览字幕对比实验计划")
     parser.add_argument("--input", required=True, help="原始 SRT 文件")
+    parser.add_argument("--reference", help="人工参考 SRT 文件")  # --reference 参数是可选的，如果不提供参考文件，就不会计算基线 CER
     args = parser.parse_args()
 
+    baseline_cer = None
     try:
         subtitle_count = len(load_srt(args.input))
+        if args.reference is not None:
+            metrics = evaluate_srt_files(
+                reference_path=args.reference,
+                original_path=args.input,
+                corrected_path=args.input,
+            )
+            baseline_cer = metrics["original_cer"]  # 基线 CER 衡量的是原始字幕在校正前有多少字符错误
     except (OSError, ValueError, SRTParseError) as error:
         parser.error(str(error))
 
@@ -40,6 +50,7 @@ def main() -> None:
         "subtitle_count": subtitle_count,
         "groups": groups,
         "total_planned_corrections": sum(item["planned_corrections"] for item in groups),
+        "baseline_cer": baseline_cer,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
 
