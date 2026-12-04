@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import pytest
 
 import json
@@ -57,3 +58,32 @@ def test_correct_cli_rejects_same_input_and_output(tmp_path, capsys):
     assert error.value.code == 2
     assert "输入和输出必须使用不同文件" in capsys.readouterr().err
     mock_correct.assert_not_called()
+
+
+#  用校正 CLI 生成的 SRT，可以直接交给 evaluate_srt_files() 评估
+def test_correct_cli_output_can_be_evaluated(tmp_path):
+    from correct import main
+    from src.evaluator import evaluate_srt_files
+
+    original = tmp_path / "original.srt"
+    reference = tmp_path / "reference.srt"
+    corrected = tmp_path / "corrected.srt"
+
+    entry = "4\n00:00:00,000 --> 00:00:01,000\n{}\n\n"  # srt编号为4
+    original.write_text(entry.format("你号"), encoding="utf-8")
+    reference.write_text(entry.format("你好"), encoding="utf-8")
+
+    message = SimpleNamespace(
+        content='{"corrected_text": "你好", "changed": true, "reason": "修正错字"}'
+    )
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(message=message)],
+        usage=SimpleNamespace(prompt_tokens=80, completion_tokens=20, total_tokens=100),
+    )
+
+    with patch("src.llm_client.request_json_completion", return_value=response):
+        main(["--input", str(original), "--output", str(corrected)])
+
+    metrics = evaluate_srt_files(str(reference), str(original), str(corrected))
+    assert metrics["original_cer"] == 0.5
+    assert metrics["corrected_cer"] == 0.0
