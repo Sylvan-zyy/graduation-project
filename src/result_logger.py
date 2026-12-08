@@ -55,6 +55,8 @@ def load_completed_results(
     completed_results = {}
 
     for record in load_result_log(file_path):
+        if record.get("failed") is True:
+            continue  # 跳过失败的校正结果
         subtitle_index = record.get("subtitle_index")
 
     # isinstance是Python内置函数，用来判断一个对象是否是某个类的实例

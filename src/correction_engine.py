@@ -98,12 +98,8 @@ def correct_all_subtitles(
         corrected_subtitles[current_index].content = corrected_text
         results.append(result)
 
-        # 只有当 log_path 不为 None 且当前字幕编号不在 completed_results 中，才会把本次结果追加到日志中
-        if (
-            log_path is not None
-            and subtitle_index not in completed_results
-            and not result.get("failed")
-        ):
+        # 如果 log_path 不为 None 且当前字幕编号不在 completed_results 中，就把本轮结果追加到日志
+        if log_path is not None and subtitle_index not in completed_results:
             append_result_log(
                 result=result,
                 file_path=log_path,

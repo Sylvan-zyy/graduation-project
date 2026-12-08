@@ -1,5 +1,7 @@
 import pytest
 
+from src.result_logger import load_completed_results, load_result_log
+
 from src.evaluator import summarize_api_usage
 from src.result_logger import load_completed_results
 
@@ -388,4 +390,9 @@ def test_correct_all_subtitles_continues_after_invalid_model_response(tmp_path):
     assert results[0]["failed"] is True
     assert results[0]["changed"] is False
     assert summarize_api_usage(results)["total_tokens"] == 200
+
+    log_records = load_result_log(log_path)
+    assert [record["subtitle_index"] for record in log_records] == [1, 2]
+    assert log_records[0]["failed"] is True
+    assert log_records[0]["reason"] == results[0]["reason"]
     assert set(load_completed_results(log_path)) == {2}
