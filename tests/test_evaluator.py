@@ -293,6 +293,36 @@ def test_evaluate_srt_files_compares_original_and_corrected_subtitles(tmp_path):
     })
 
 
+def test_evaluate_srt_files_normalizes_only_punctuation_width(tmp_path):
+    reference_path = tmp_path / "reference.srt"
+    original_path = tmp_path / "original.srt"
+    corrected_path = tmp_path / "corrected.srt"
+    for path, texts in (
+        (reference_path, ("好吗？", "噢，走吧。", "一共４个。", "见面？")),
+        (original_path, ("好吗?", "噢，走吧。", "一共４个。", "见面？")),
+        (corrected_path, ("好吗？", "噢,走吧。", "一共4个。", "见面，")),
+    ):
+        entries = [
+            f"{index}\n00:00:0{index},000 --> 00:00:0{index + 1},000\n{text}\n\n"
+            for index, text in enumerate(texts, start=1)
+        ]
+        path.write_text("".join(entries), encoding="utf-8")
+
+    paths = (str(reference_path), str(original_path), str(corrected_path))
+    assert evaluate_srt_files(*paths) == pytest.approx({
+        "original_cer": 1 / 16,
+        "corrected_cer": 3 / 16,
+        "correct_modification_rate": 1 / 4,
+        "overcorrection_rate": 1.0,
+    })
+    assert evaluate_srt_files(*paths, normalize_punctuation_width=True) == pytest.approx({
+        "original_cer": 0.0,
+        "corrected_cer": 2 / 16,
+        "correct_modification_rate": 0.0,
+        "overcorrection_rate": 1 / 2,
+    })
+
+
 # @pytest.mark.parametrize把一个测试函数自动展开成多组用例，每组用不同的参数运行
 @pytest.mark.parametrize(
     "number, end_time",

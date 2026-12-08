@@ -2,6 +2,8 @@
 """编辑距离：参考文本前 i 个字符 → 预测文本前 j 个字符，最少需要多少插入、删除、替换操作"""
 """动态规划表：二维表，记录参考前 i 个字符 → 预测前 j 个字符的最小编辑距离"""
 
+from unicodedata import category, decomposition, normalize
+
 from .subtitle_io import load_srt
 
 #  私有辅助函数（下划线开头）
@@ -247,11 +249,25 @@ def summarize_api_usage(
     }
 
 
+def _normalize_punctuation_width(text: str) -> str:
+    """统一标点的全半角形式，保留标点种类和其他字符。"""
+    characters = []
+    for character in text:
+        if category(character).startswith("P") and decomposition(character).startswith(  # category 判断它是不是标点，decomposition 判断它是不是全角或半角变体。两个条件同时满足，才转换这个字符
+            ("<wide> ", "<narrow> ")  # 若以 <wide> 或 <narrow> 开头，说明它是全角或半角标点
+        ):
+            character = normalize("NFKC", character)
+        characters.append(character)
+    return "".join(characters)
+
+
 # 评估 SRT 文件
 def evaluate_srt_files(
     reference_path: str,
     original_path: str,
     corrected_path: str,
+    *,
+    normalize_punctuation_width: bool = False,
 ) -> dict[str, float | None]:
     """读取三份对齐的 SRT，并计算字幕校正的质量指标。"""
     # load_srt() 会把 SRT 文件解析成 Subtitle 对象列表，字幕条数、编号和时间轴(start, end)必须一致
@@ -283,6 +299,11 @@ def evaluate_srt_files(
     reference_texts = [subtitle.content for subtitle in reference_subtitles]
     original_texts = [subtitle.content for subtitle in original_subtitles]
     corrected_texts = [subtitle.content for subtitle in corrected_subtitles]
+
+    if normalize_punctuation_width:
+        reference_texts = [_normalize_punctuation_width(text) for text in reference_texts]
+        original_texts = [_normalize_punctuation_width(text) for text in original_texts]
+        corrected_texts = [_normalize_punctuation_width(text) for text in corrected_texts]
 
     return {
         "original_cer": calculate_corpus_cer(reference_texts, original_texts),
