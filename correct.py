@@ -17,6 +17,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--output", required=True, help="校正后的 SRT 文件")
     parser.add_argument("--window-size", type=int, default=3, help="前后各取几条字幕")
     parser.add_argument("--prompt-type", choices=("normal", "minimal"), default="normal")
+    parser.add_argument("--log-path", help="本次校正的 JSONL 日志路径")
     args = parser.parse_args(argv)
 
     if args.window_size < 0:
@@ -33,11 +34,19 @@ def main(argv: list[str] | None = None) -> None:
         ):
             parser.error("输入和输出必须使用不同文件")
 
+        if args.log_path is not None:
+            log_path = Path(args.log_path)
+            if log_path.resolve() in (input_path.resolve(), output_path.resolve()):  # resolve() 把路径转成绝对路径并解析符号链接
+                parser.error("日志路径必须与输入和输出路径不同")  # 若日志路径与输入或输出路径相同，可能覆盖原始文件字幕或输出文件校正结果
+            if log_path.exists():
+                parser.error("日志文件已存在，请使用新的日志路径")
+
         results = correct_srt_file(
             input_path=args.input,
             output_path=args.output,
             window_size=args.window_size,
             prompt_type=args.prompt_type,
+            log_path=args.log_path,
         )
         report = {
             "subtitle_count": len(results),

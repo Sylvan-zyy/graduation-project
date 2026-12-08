@@ -5,8 +5,9 @@ import json
 from unittest.mock import patch
 
 
-def test_correct_cli_passes_options_and_reports_usage(capsys):  # capsys 用来读取程序打印的 JSON
+def test_correct_cli_passes_options_and_reports_usage(capsys, tmp_path):  # capsys 用来读取程序打印的 JSON
     from correct import main
+    log_path = str(tmp_path / "sample_b1.jsonl")
 
     results = [
         {
@@ -29,6 +30,7 @@ def test_correct_cli_passes_options_and_reports_usage(capsys):  # capsys 用来�
             "--output", "output.srt",
             "--window-size", "1",
             "--prompt-type", "minimal",
+            "--log-path", log_path,
         ])
 
     mock_correct.assert_called_once_with(
@@ -36,6 +38,7 @@ def test_correct_cli_passes_options_and_reports_usage(capsys):  # capsys 用来�
         output_path="output.srt",
         window_size=1,
         prompt_type="minimal",
+        log_path=log_path,
     )
 
     # capsys 用来捕获终端输出，.readouterr().out取出 main() 打印到标准输出的文本，json.loads()再把 JSON 文本解析成字典
