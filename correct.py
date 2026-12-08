@@ -1,3 +1,6 @@
+from hashlib import sha256
+from src.llm_client import load_deepseek_config
+
 import argparse
 import json
 from pathlib import Path
@@ -40,6 +43,36 @@ def main(argv: list[str] | None = None) -> None:
                 parser.error("日志路径必须与输入和输出路径不同")  # 若日志路径与输入或输出路径相同，可能覆盖原始文件字幕或输出文件校正结果
             if log_path.exists():
                 parser.error("日志文件已存在，请使用新的日志路径")
+
+            run_config_path = log_path.with_name(log_path.name + ".run.json")  # with_name() 把最后一段文件名换掉
+            if run_config_path.resolve() in (input_path.resolve(), output_path.resolve()):
+                parser.error("运行配置路径必须与输入和输出路径不同")
+
+            config = load_deepseek_config()
+            source_dir = Path(__file__).resolve().parent / "src"
+            source_files = (
+                "subtitle_io.py",
+                "context_manager.py",
+                "prompt_builder.py",
+                "correction_engine.py",
+                "llm_client.py",
+            )
+            run_config = {
+                "input_sha256": sha256(input_path.read_bytes()).hexdigest(),  # read_bytes() 读取整个文件的字节内容，sha256() 计算 SHA-256 哈希值，hexdigest() 返回十六进制字符串
+                "window_size": args.window_size,
+                "prompt_type": args.prompt_type,
+                "model": config["model"],
+                "endpoint_sha256": sha256(config["base_url"].encode("utf-8")).hexdigest(),
+                "implementation_sha256": {
+                    name: sha256((source_dir / name).read_bytes()).hexdigest()
+                    for name in source_files
+                },
+            }
+
+            log_path.parent.mkdir(parents=True, exist_ok=True)  # mkdir() 创建目录，parents=True 表示递归创建父目录，exist_ok=True 表示如果目录已存在就不报错
+            with run_config_path.open("x", encoding="utf-8") as run_file:  # x表示只在文件不存在时创建
+                json.dump(run_config, run_file, ensure_ascii=False, indent=2)
+                run_file.write("\n")
 
         results = correct_srt_file(
             input_path=args.input,
