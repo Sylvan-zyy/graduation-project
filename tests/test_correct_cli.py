@@ -13,7 +13,7 @@ def test_correct_cli_passes_options_and_reports_usage(capsys, tmp_path):  # caps
     input_path.write_text(
         "1\n00:00:00,000 --> 00:00:01,000\n测试字幕。\n\n",
         encoding="utf-8",
-)
+    )
 
     results = [
         {
@@ -31,8 +31,8 @@ def test_correct_cli_passes_options_and_reports_usage(capsys, tmp_path):  # caps
 
     with (
         patch(
-        "correct.load_deepseek_config",
-        return_value={"model": "test-model", "base_url": "https://example.invalid"},
+            "correct.load_deepseek_config",
+            return_value={"model": "test-model", "base_url": "https://example.invalid"},
         ),
         patch("correct.correct_srt_file", return_value=results) as mock_correct,
     ):
@@ -103,8 +103,22 @@ def test_correct_cli_output_can_be_evaluated(tmp_path):
         usage=SimpleNamespace(prompt_tokens=80, completion_tokens=20, total_tokens=100),
     )
 
-    with patch("src.llm_client.request_json_completion", return_value=response):
-        main(["--input", str(original), "--output", str(corrected)])
+    log_path = str(tmp_path / "correction.jsonl")
+    args = ["--input", str(original), "--output", str(corrected), "--log-path", log_path]
+    config = {"model": "test-model", "base_url": "https://example.invalid"}
+
+    with patch("correct.load_deepseek_config", return_value=config):
+        with patch("src.llm_client.request_json_completion", return_value=response):
+            main(args)
+
+        with patch("src.llm_client.request_json_completion") as request:
+            main([*args, "--resume"])
+            request.assert_not_called()
+
+            with pytest.raises(SystemExit) as error:
+                main([*args, "--resume", "--window-size", "1"])
+            assert error.value.code == 2
+            request.assert_not_called()
 
     metrics = evaluate_srt_files(str(reference), str(original), str(corrected))
     assert metrics["original_cer"] == 0.5
