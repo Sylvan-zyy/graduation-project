@@ -156,6 +156,8 @@ def request_correction(
             completion_tokens=usage.completion_tokens,
             total_tokens=usage.total_tokens,
         )
+    else:
+        result["usage_unknown"] = True
 
     try:
         correction = parse_correction_result(content)
