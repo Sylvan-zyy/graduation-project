@@ -5,7 +5,7 @@ from src.result_logger import load_completed_results, load_result_log
 from src.evaluator import summarize_api_usage
 from src.result_logger import load_completed_results
 
-from datetime import timedelta
+from datetime import datetime,timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -81,6 +81,10 @@ def test_correct_single_subtitle():
 
     assert result["window_size"] == 1
     assert result["prompt_type"] == "minimal"
+    assert result["position"] == 2
+
+    timestamp = datetime.fromisoformat(result["timestamp"])
+    assert timestamp.tzinfo is not None
 
 
 def test_correct_all_subtitles():
@@ -214,7 +218,23 @@ def test_correct_all_subtitles_resumes_from_log():
             log_path="logs/test.jsonl",
         )
 
-    mock_load.assert_called_once_with("logs/test.jsonl")
+    mock_load.assert_called_once_with(
+        "logs/test.jsonl",
+        expected_records={
+            1: {
+                "original_text": "第一句原闻",
+                "window_size": 1,
+                "prompt_type": "minimal",
+                "run_id": None,
+            },
+            2: {
+                "original_text": "第二句原闻",
+                "window_size": 1,
+                "prompt_type": "minimal",
+                "run_id": None,
+            },
+        },
+    )
     mock_correct.assert_called_once_with(
         subtitles=subtitles,
         current_index=1,
@@ -311,6 +331,7 @@ def test_correct_srt_file():
         prompt_type="minimal",
         cache_path="cache/test.json",
         log_path="logs/test.jsonl",
+        run_id=None,
     )
     mock_save.assert_called_once_with(  
         subtitles=corrected_subtitles,
@@ -324,6 +345,7 @@ def test_correct_srt_file():
     [
         ("我们出去散步", False, True),
         ("我们出去散不", True, False),
+        ("\r\n我们出去散不\r\n", True, False),
     ],
 )
 def test_correct_single_subtitle_derives_changed_from_text(

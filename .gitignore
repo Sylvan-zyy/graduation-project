@@ -25,3 +25,17 @@ cache/
 *.mov
 *.mp3
 *.wav
+
+# macOS 系统文件
+.DS_Store
+
+# VS Code 本地配置
+.vscode/
+
+# 本地实验字幕素材
+data/input/*_asr.srt
+data/reference/*_reference.srt
+
+# 保留项目公开示例
+!data/input/sample.srt
+!data/reference/sample_reference.srt

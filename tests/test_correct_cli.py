@@ -34,6 +34,13 @@ def test_correct_cli_passes_options_and_reports_usage(capsys, tmp_path):  # caps
             "correct.load_deepseek_config",
             return_value={"model": "test-model", "base_url": "https://example.invalid"},
         ),
+        patch(
+            "correct.read_git_version",
+            return_value={
+                "git_commit": "a" * 40,
+                "git_source_dirty": True,
+            },
+        ),
         patch("correct.correct_srt_file", return_value=results) as mock_correct,
     ):
         # 把命令行参数传递给 main 函数
@@ -45,12 +52,16 @@ def test_correct_cli_passes_options_and_reports_usage(capsys, tmp_path):  # caps
             "--log-path", log_path,
         ])
 
+    config_path = tmp_path / "sample_b1.jsonl.run.json"
+    run_config = json.loads(config_path.read_text(encoding="utf-8"))
+
     mock_correct.assert_called_once_with(
         input_path=str(input_path),
         output_path="output.srt",
         window_size=1,
         prompt_type="minimal",
         log_path=log_path,
+        run_id=run_config["run_id"],
     )
 
     # capsys 用来捕获终端输出，.readouterr().out取出 main() 打印到标准输出的文本，json.loads()再把 JSON 文本解析成字典
@@ -60,12 +71,24 @@ def test_correct_cli_passes_options_and_reports_usage(capsys, tmp_path):  # caps
     assert report["api_usage"]["total_tokens"] == 100  # 两次字典取值，先取出 api_usage子字典，再从子字典取 total_tokens
     assert report["api_usage"]["unknown_usage_count"] == 1
 
-    config_path = tmp_path / "sample_b1.jsonl.run.json"
-    run_config = json.loads(config_path.read_text(encoding="utf-8"))
     assert run_config["model"] == "test-model"
     assert run_config["window_size"] == 1
     assert run_config["prompt_type"] == "minimal"
     assert len(run_config["input_sha256"]) == 64
+
+    assert run_config["git_commit"] == "a" * 40
+    assert run_config["git_source_dirty"] is True
+
+    hashes = run_config["implementation_sha256"]
+
+    assert "correct.py" in hashes
+    assert "src/experiment_config.py" in hashes
+    assert "src/cache_manager.py" in hashes
+
+    assert all(
+        len(digest) == 64
+        for digest in hashes.values()
+    )
 
 
 def test_correct_cli_rejects_same_input_and_output(tmp_path, capsys):

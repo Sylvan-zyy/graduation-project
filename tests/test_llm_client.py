@@ -96,17 +96,19 @@ def test_parse_correction_result():
 
 
 def test_request_correction_records_usage_and_time():
-    """测试 request_correction 能正确记录用量和处理时间"""
+    """测试 request_correction 能正确记录使用情况和处理时间"""
     mock_response = SimpleNamespace(
+        model="test-response-model",
         choices=[
             SimpleNamespace(
+                finish_reason="stop",
                 message=SimpleNamespace(
                     content=(
                         '{"corrected_text": "你好", '
                         '"changed": false, '
                         '"reason": "无需修改"}'
                     )
-                )
+                ),
             )
         ],
         usage=SimpleNamespace(
@@ -142,6 +144,8 @@ def test_request_correction_records_usage_and_time():
     assert result["completion_tokens"] == 20
     assert result["total_tokens"] == 120
     assert result["processing_time_seconds"] == 0.25
+    assert result["response_model"] == "test-response-model"
+    assert result["finish_reason"] == "stop"
 
 
 def test_parse_correction_result_rejects_empty_content():
