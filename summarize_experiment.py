@@ -9,8 +9,26 @@ from pathlib import Path
 
 from srt import SRTParseError
 
-from src.experiment_config import GROUPS,add_scoring_arguments
-from src.evaluator import evaluate_srt_files
+from src.experiment_config import GROUPS, add_scoring_arguments
+
+from src.evaluator import (
+    collect_srt_counts,
+    calculate_quality_metrics,
+)
+
+# 单片段实验汇总报告的数据结构版本，每次报告结构不兼容变更时 +1
+REPORT_SCHEMA_VERSION = 1
+
+# 项目根目录
+PROJECT_ROOT = Path(__file__).resolve().parent  # __file__当前模块文件路径
+
+# 影响字幕评分及汇总结果的源码文件
+SCORING_FILES = (
+    "src/evaluator.py",
+    "src/subtitle_io.py",
+    "src/experiment_config.py",
+    "summarize_experiment.py",
+)
 
 # 六个校正组必须保持一致的实验配置
 SHARED_CONFIG_FIELDS = (
@@ -21,6 +39,49 @@ SHARED_CONFIG_FIELDS = (
     "implementation_sha256",
     "input_sha256",
 )
+
+def get_scoring_implementation_hashes() -> dict[str, str]:
+    """计算评分相关源码文件的 SHA-256 摘要"""
+
+    return {
+        name: sha256(
+            (PROJECT_ROOT / name).read_bytes()
+        ).hexdigest()
+        for name in SCORING_FILES
+    }
+
+
+def verify_reference_file(
+    reference_path: Path,
+    expected_sha256: str | None = None,
+) -> str:
+    """计算人工参考字幕摘要，并按需校验冻结版本"""
+
+    actual_sha256 = sha256(
+        reference_path.read_bytes()
+    ).hexdigest()  # 转 64 位十六进制字符串
+
+    if expected_sha256 is not None:
+        expected_sha256 = expected_sha256.strip().lower()
+
+        if (
+            len(expected_sha256) != 64
+            or any(
+                char not in "0123456789abcdef"
+                for char in expected_sha256
+            )
+        ):
+            raise ValueError(
+                "人工参考字幕的预期 SHA-256 格式无效"
+            )
+
+        if actual_sha256 != expected_sha256:
+            raise ValueError(
+                "人工参考字幕 SHA-256 与预期版本不一致"
+            )
+
+    return actual_sha256
+
 
 def check_shared_config(
     group: str,
@@ -146,6 +207,10 @@ def main() -> None:
     parser.add_argument("--original", required=True, help="原始识别 SRT")
     parser.add_argument("--reference", required=True, help="人工参考 SRT")
     parser.add_argument(
+        "--expected-reference-sha256",
+        help="已冻结的人工参考字幕 SHA-256，用于校验文件版本",
+    )
+    parser.add_argument(
         "--corrected-dir", required=True, type=Path, help="各组校正 SRT 的目录"  # type=Path，argparse 会自动把字符串转成 Path 对象
     )
     add_scoring_arguments(parser)  # 添加评分相关的命令行参数，例如 --normalize-punctuation-width
@@ -165,6 +230,17 @@ def main() -> None:
     unknown_response_model_count = 0
 
     try:
+        # 计算并校验人工参考字幕摘要
+        reference_sha256 = verify_reference_file(
+            reference_path=Path(args.reference),
+            expected_sha256=args.expected_reference_sha256,
+        )
+
+        # 记录当前评分实现版本
+        scoring_implementation_sha256 = (
+            get_scoring_implementation_hashes()
+        )
+
         for group in GROUPS:
             run_id = None
             if group == "B0":
@@ -221,25 +297,41 @@ def main() -> None:
                             f"{sorted(response_models)}"
                         )
 
-            metrics = evaluate_srt_files(  # metrics返回的是一个字典，字典的健值只能用[]取值，故下面的取值都是字典取值，metrics["corrected_cer"]表示取出字典中键为"corrected_cer"的值
+            # 收集当前实验组的八项原始统计量
+            counts = collect_srt_counts(
                 reference_path=args.reference,
                 original_path=args.original,
-                corrected_path=corrected_path,
+                corrected_path=str(corrected_path),
                 normalize_punctuation_width=args.normalize_punctuation_width,
             )
+
+            # 根据原始统计量计算质量指标
+            metrics = calculate_quality_metrics(counts)
+
             rows.append({
                 "group": group,
                 "cer": metrics["corrected_cer"],
                 "correct_modification_rate": metrics["correct_modification_rate"],
                 "overcorrection_rate": metrics["overcorrection_rate"],
                 "run_id": run_id,
+                "counts": counts,
             })
+
+        # 确认七组评分期间人工参考字幕没有发生变化
+        verify_reference_file(
+            reference_path=Path(args.reference),
+            expected_sha256=reference_sha256,
+        )
+
     except (OSError, ValueError, SRTParseError) as error:  # OSError 是文件不存在或读写失败，ValueError 是值错误，SRTParseError 是 SRT 解析错误
         parser.error(str(error))
 
     report = {
+        "schema_version": REPORT_SCHEMA_VERSION,
         "sample": args.sample,
+        "reference_sha256": reference_sha256,
         "normalize_punctuation_width": args.normalize_punctuation_width,
+        "scoring_implementation_sha256": scoring_implementation_sha256,
         "shared_config": baseline_config,
         "response_models": sorted(response_models),
         "unknown_response_model_count": unknown_response_model_count,

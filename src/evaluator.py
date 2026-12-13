@@ -261,15 +261,14 @@ def _normalize_punctuation_width(text: str) -> str:
     return "".join(characters)
 
 
-# 评估 SRT 文件
-def evaluate_srt_files(
+def collect_srt_counts(
     reference_path: str,
     original_path: str,
     corrected_path: str,
     *,
     normalize_punctuation_width: bool = False,
-) -> dict[str, float | None]:
-    """读取三份对齐的 SRT，并计算字幕校正的质量指标。"""
+) -> dict[str, int]:
+    """读取三份对齐的 SRT，并统计字幕校正的原始数量"""
     # load_srt() 会把 SRT 文件解析成 Subtitle 对象列表，字幕条数、编号和时间轴(start, end)必须一致
     # 对齐检查用前三个属性，计算指标用 content
     reference_subtitles = load_srt(reference_path)
@@ -305,13 +304,130 @@ def evaluate_srt_files(
         original_texts = [_normalize_punctuation_width(text) for text in original_texts]
         corrected_texts = [_normalize_punctuation_width(text) for text in corrected_texts]
 
+    reference_char_count = 0  # 参考字幕总字符数（CER 分母）
+
+    original_edit_distance = 0  # 校正前相对参考的总编辑距离（CER 分子）
+    corrected_edit_distance = 0  # 校正后相对参考的总编辑距离
+
+    modified_count = 0  # 被改动的字幕条数
+    improved_count = 0  # 改动后编辑距离变小的条数（改对了）
+
+    originally_correct_count = 0  # 原本就和参考一致的条数
+    overcorrected_count = 0  # 	原本正确却被改错的条数
+
+    for reference, original, corrected in zip(  # zip 并行遍历把三个列表按位置配对，每轮拿到同一位置的三条文本：参考、原始、校正
+        reference_texts,
+        original_texts,
+        corrected_texts,
+    ):
+        # 累加参考字幕字符数，len(reference)是这条参考字幕的字符数
+        reference_char_count += len(reference)
+
+        # 分别计算校正前、校正后的编辑距离
+        original_distance = _calculate_edit_distance(
+            reference,
+            original,
+        )
+
+        corrected_distance = _calculate_edit_distance(
+            reference,
+            corrected,
+        )
+
+        # 累加每条字幕编辑距离
+        original_edit_distance += original_distance
+        corrected_edit_distance += corrected_distance
+
+        # 统计已修改字幕和正确修改字幕
+        if corrected != original:
+            modified_count += 1
+
+            if corrected_distance < original_distance:
+                improved_count += 1
+
+        # 统计原本正确的字幕和过度校正字幕
+        if original == reference:
+            originally_correct_count += 1
+
+            if corrected != reference:
+                overcorrected_count += 1
+
+    if reference_char_count == 0:
+        raise ValueError("参考字幕的总字符数不能为零")
+
     return {
-        "original_cer": calculate_corpus_cer(reference_texts, original_texts),
-        "corrected_cer": calculate_corpus_cer(reference_texts, corrected_texts),
-        "correct_modification_rate": calculate_correct_modification_rate(
-            reference_texts, original_texts, corrected_texts
-        ),
-        "overcorrection_rate": calculate_overcorrection_rate(
-            reference_texts, original_texts, corrected_texts
-        ),
+        "subtitle_count": len(reference_texts),
+        "reference_char_count": reference_char_count,
+        "original_edit_distance": original_edit_distance,
+        "corrected_edit_distance": corrected_edit_distance,
+        "modified_count": modified_count,
+        "improved_count": improved_count,
+        "originally_correct_count": originally_correct_count,
+        "overcorrected_count": overcorrected_count,
     }
+
+
+# CER（Character Error Rate）= 编辑距离 / 参考字符数
+def calculate_quality_metrics(
+    counts: dict[str, int],
+) -> dict[str, float | None]:
+    """根据原始统计量计算字幕校正质量指标"""
+
+    reference_char_count = counts["reference_char_count"]
+    modified_count = counts["modified_count"]
+    originally_correct_count = counts["originally_correct_count"]
+
+    # 若为 0 意味着参考字幕全空，是数据异常，整个评估无法进行
+    if reference_char_count == 0:
+        raise ValueError("参考字幕的总字符数不能为零")
+
+    original_cer = (
+        counts["original_edit_distance"]
+        / reference_char_count
+    )
+
+    corrected_cer = (
+        counts["corrected_edit_distance"]
+        / reference_char_count
+    )
+
+    # 正确修改率CMR
+    correct_modification_rate = (
+        counts["improved_count"] / modified_count
+        if modified_count > 0
+        else None  # 用 0 会误导成“改动了但全错”，而 None 正确表达“没有改动，比率不存在”
+    )
+
+    # 过度校正率OCR
+    overcorrection_rate = (
+        counts["overcorrected_count"] / originally_correct_count
+        if originally_correct_count > 0
+        else None
+    )
+
+    return {
+        "original_cer": original_cer,
+        "corrected_cer": corrected_cer,
+        "correct_modification_rate": correct_modification_rate,
+        "overcorrection_rate": overcorrection_rate,
+    }
+
+
+# 评估 SRT 文件
+def evaluate_srt_files(
+    reference_path: str,
+    original_path: str,
+    corrected_path: str,
+    *,
+    normalize_punctuation_width: bool = False,
+) -> dict[str, float | None]:
+    """读取三份对齐的 SRT，并计算字幕校正的质量指标"""
+
+    counts = collect_srt_counts(
+        reference_path=reference_path,
+        original_path=original_path,
+        corrected_path=corrected_path,
+        normalize_punctuation_width=normalize_punctuation_width,
+    )
+
+    return calculate_quality_metrics(counts)

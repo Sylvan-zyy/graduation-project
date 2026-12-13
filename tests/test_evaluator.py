@@ -7,6 +7,8 @@ from src.evaluator import (
     calculate_overcorrection_rate,
     summarize_api_usage,
     evaluate_srt_files,
+    collect_srt_counts,
+    calculate_quality_metrics,
 )
 
 def test_calculate_cer_with_identical_text():
@@ -377,3 +379,115 @@ def test_summarize_api_usage_counts_unknown_usage_separately():
         "total_tokens": 100,
         "api_processing_time_seconds": 0.75,
     }
+
+
+def test_collect_srt_counts_returns_raw_statistics(tmp_path):
+    """测试字幕校正的八项原始统计量"""
+
+    reference_path = tmp_path / "reference.srt"
+    original_path = tmp_path / "original.srt"
+    corrected_path = tmp_path / "corrected.srt"
+
+    for path, texts in (
+        (reference_path, ("你好", "再见", "早上好")),
+        (original_path, ("你号", "再件", "早上好")),
+        (corrected_path, ("你好", "再见", "早上号")),
+    ):
+        entries = [
+            (
+                f"{index}\n"
+                f"00:00:0{index},000 --> 00:00:0{index + 1},000\n"
+                f"{text}\n\n"
+            )
+            for index, text in enumerate(texts, start=1)
+        ]
+
+        path.write_text(
+            "".join(entries),
+            encoding="utf-8",
+        )
+
+    counts = collect_srt_counts(
+        reference_path=str(reference_path),
+        original_path=str(original_path),
+        corrected_path=str(corrected_path),
+    )
+
+    assert counts == {
+        "subtitle_count": 3,
+        "reference_char_count": 7,
+        "original_edit_distance": 2,
+        "corrected_edit_distance": 1,
+        "modified_count": 3,
+        "improved_count": 2,
+        "originally_correct_count": 1,
+        "overcorrected_count": 1,
+    }
+
+
+def test_calculate_quality_metrics_from_counts():
+    """测试根据原始统计量计算质量指标"""
+
+    counts = {
+        "subtitle_count": 3,
+        "reference_char_count": 7,
+        "original_edit_distance": 2,
+        "corrected_edit_distance": 1,
+        "modified_count": 3,
+        "improved_count": 2,
+        "originally_correct_count": 1,
+        "overcorrected_count": 1,
+    }
+
+    metrics = calculate_quality_metrics(counts)
+
+    assert metrics == pytest.approx({
+        "original_cer": 2 / 7,
+        "corrected_cer": 1 / 7,
+        "correct_modification_rate": 2 / 3,
+        "overcorrection_rate": 1.0,
+    })
+
+
+def test_calculate_quality_metrics_handles_zero_denominators():
+    """测试没有修改且没有原本正确字幕的情况"""
+
+    counts = {
+        "subtitle_count": 2,
+        "reference_char_count": 6,
+        "original_edit_distance": 2,
+        "corrected_edit_distance": 2,
+        "modified_count": 0,
+        "improved_count": 0,
+        "originally_correct_count": 0,
+        "overcorrected_count": 0,
+    }
+
+    metrics = calculate_quality_metrics(counts)
+
+    assert metrics["original_cer"] == pytest.approx(2 / 6)
+    assert metrics["corrected_cer"] == pytest.approx(2 / 6)
+
+    assert metrics["correct_modification_rate"] is None
+    assert metrics["overcorrection_rate"] is None
+
+
+def test_calculate_quality_metrics_rejects_empty_reference():
+    """测试参考字幕总字符数为零时拒绝计算"""
+
+    counts = {
+        "subtitle_count": 0,
+        "reference_char_count": 0,
+        "original_edit_distance": 0,
+        "corrected_edit_distance": 0,
+        "modified_count": 0,
+        "improved_count": 0,
+        "originally_correct_count": 0,
+        "overcorrected_count": 0,
+    }
+
+    with pytest.raises(
+        ValueError,
+        match="参考字幕的总字符数不能为零",
+    ):
+        calculate_quality_metrics(counts)
