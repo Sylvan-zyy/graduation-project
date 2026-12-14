@@ -724,10 +724,22 @@ def build_corpus_report(
 ) -> dict:
     """校验多个片段报告，并生成七组语料级质量指标"""
 
-    # 读取并校验所有单片段报告
     reports, metadata = read_corpus_reports(
         report_paths
     )
+
+    return build_validated_corpus_report(
+        reports=reports,
+        metadata=metadata,
+    )
+
+
+def build_validated_corpus_report(
+    *,
+    reports: list[dict],
+    metadata: dict,
+) -> dict:
+    """根据已经校验的片段报告生成语料级质量指标"""
 
     # 累加七组实验的原始统计量
     totals = aggregate_group_counts(

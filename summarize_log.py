@@ -209,62 +209,159 @@ def summarize_timing(
         "timing_complete": timing_complete,
     }
 
+
+def summarize_log_file(
+    log_path: Path,
+    original_path: Path | None = None,
+) -> tuple[dict, list[dict]]:
+    """汇总单份校正日志，并返回报告及实际API请求记录"""
+
+    if not log_path.is_file():
+        raise FileNotFoundError(
+            f"找不到日志文件：{log_path}"
+        )
+
+    # 读取全部逐条日志
+    records = load_result_log(
+        str(log_path)
+    )
+
+    if not all(
+        isinstance(record, dict)
+        for record in records
+    ):
+        raise ValueError(
+            "日志每行应为一个 JSON 对象"
+        )
+
+    # 排除缓存命中和历史日志复用
+    api_records = [
+        record
+        for record in records
+        if not record.get("from_cache")
+        and not record.get("from_log")
+    ]
+
+    # 校验实际请求耗时
+    for number, record in enumerate(  # 每次产出一个 (序号, 元素) 元组
+        api_records,
+        start=1,
+    ):
+        seconds = record.get(
+            "processing_time_seconds"
+        )
+
+        if (
+            isinstance(seconds, bool)
+            or not isinstance(seconds, (int, float))
+            or not isfinite(seconds)
+            or seconds < 0
+        ):
+            raise ValueError(
+                f"第 {number} 条实际API请求的 "
+                "processing_time_seconds 必须是有限非负数"
+            )
+
+    # 汇总实际请求次数、Token及请求总耗时
+    usage = summarize_api_usage(
+        api_records
+    )
+
+    # 提取每条 API 实际请求耗时，得到浮点数列表
+    durations = [
+        record["processing_time_seconds"]
+        for record in api_records
+    ]
+
+    status = {}
+    timing = {}
+
+    # 提供原始字幕时，进一步校验最终状态和运行计时
+    if original_path is not None:
+
+        status = summarize_subtitle_status(
+            records=records,
+            original_path=original_path,
+            log_path=log_path,
+        )
+
+        timing = summarize_timing(
+            log_path=log_path,
+            run_id=status["run_id"],
+        )
+
+    report = {
+        "log_path": str(log_path),
+        "log_record_count": len(records),
+
+        "failed_api_result_count": sum(
+            record.get("failed") is True
+            for record in api_records
+        ),
+
+        **usage,
+        **status,
+        **timing,
+
+        # 均值
+        "api_mean_seconds": (
+            mean(durations)
+            if durations
+            else None
+        ),
+
+        # 中位数
+        "api_median_seconds": (
+            median(durations)
+            if durations
+            else None
+        ),
+    }
+
+    return report, api_records
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="汇总一份字幕校正日志的用量")
-    parser.add_argument("--log-path", required=True, type=Path, help="JSONL 日志路径")
+    """通过命令行汇总一份字幕校正日志"""
+
+    parser = argparse.ArgumentParser(
+        description="汇总一份字幕校正日志的用量"
+    )
+
+    parser.add_argument(
+        "--log-path",
+        required=True,
+        type=Path,
+        help="JSONL 日志路径",
+    )
+
     parser.add_argument(
         "--original",
         type=Path,
         help="原始 SRT 文件，用于核对字幕完成状态",
     )
-    args = parser.parse_args()
 
-    if not args.log_path.is_file():
-        parser.error(f"找不到日志文件：{args.log_path}")
+    args = parser.parse_args()  # .parse_args() 解析命令行的方法
 
     try:
-        records = load_result_log(str(args.log_path))
-        if not all(isinstance(record, dict) for record in records):
-            raise ValueError("日志每行应为一个 JSON 对象")
+        report, _ = summarize_log_file(
+            log_path=args.log_path,
+            original_path=args.original,
+        )
 
-        api_records = [
-            record for record in records
-            if not record.get("from_cache") and not record.get("from_log")  # 过滤掉来自缓存或日志的记录，只保留实际调用 API 的记录
-        ]
-        usage = summarize_api_usage(api_records)
-        durations = [record["processing_time_seconds"] for record in api_records]
+        output = json.dumps(
+            report,
+            ensure_ascii=False,
+            indent=2,
+            allow_nan=False,
+        )
 
-        status = {}
-        timing = {}
-
-        if args.original is not None:
-            status = summarize_subtitle_status(
-                records=records,
-                original_path=args.original,
-                log_path=args.log_path,
-            )
-
-            timing = summarize_timing(
-                log_path=args.log_path,
-                run_id=status["run_id"],
-            )
     except (OSError, ValueError, SRTParseError) as error:
         parser.error(str(error))
 
-    report = {
-        "log_path": str(args.log_path),
-        "log_record_count": len(records),
-        "failed_api_result_count": sum(
-            record.get("failed") is True for record in api_records
-        ),
-        **usage,  # 解包 usage 字典，把其中的键值对添加到 report 字典中
-        **status,  # 解包 status 字典，把其中的键值对添加到 report 字典中
-        **timing,
-        "api_mean_seconds": mean(durations) if durations else None,  # mean() 计算平均值
-        "api_median_seconds": median(durations) if durations else None,  # median() 计算中位数
-    }
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    print(output)
 
 
+# 直接运行脚本 → 条件为真 → 执行 main()，被 import → 条件为假 → 不执行 main()
 if __name__ == "__main__":
     main()
